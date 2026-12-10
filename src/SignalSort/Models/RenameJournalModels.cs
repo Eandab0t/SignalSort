@@ -13,6 +13,7 @@ public class JournalEntry
     public string OriginalPath { get; set; } = "";
     public string NewPath { get; set; } = "";
     public bool Succeeded { get; set; }
+    public bool Restored { get; set; }
 
     /// <summary>True when the moved item was a directory, not a file.</summary>
     public bool IsDirectory { get; set; }

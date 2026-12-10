@@ -68,6 +68,10 @@ public class RenameExecutorAndJournalTests
         Assert.True(File.Exists(b.FullName));
         Assert.False(File.Exists(root["apple.txt"]));
         Assert.Equal("alpha", File.ReadAllText(a.FullName));
+        var reopenedJournal = new RenameJournal(root["journal.json"]);
+        Assert.False(reopenedJournal.CanUndo());
+        Assert.False(reopenedJournal.UndoLast(out var repeatedBatch).IsSuccess);
+        Assert.Null(repeatedBatch);
     }
 
     [Fact]
@@ -155,15 +159,13 @@ public class RenameExecutorAndJournalTests
         var journal = new RenameJournal(System.IO.Path.Combine(root.FolderPath, "journal.json"));
         var executor = new RenameExecutor(journal);
 
-        var cts = new CancellationTokenSource();
-        cts.CancelAfter(50);
-        var result = await executor.ExecuteAsync(plan, root.FolderPath, null, cts.Token);
+        using var cts = new CancellationTokenSource();
+        var result = await executor.ExecuteAsync(
+            plan, root.FolderPath, new CancelAfterFirstRename(cts), cts.Token);
 
         Assert.True(result.WasCancelled);
-        Assert.True(result.Succeeded >= 0);
-        // Any completed renames are journaled and undoable.
-        if (result.Succeeded > 0)
-            Assert.True(journal.CanUndo());
+        Assert.Equal(1, result.Succeeded);
+        Assert.True(new RenameJournal(root["journal.json"]).CanUndo());
     }
 
     [Fact]
@@ -203,6 +205,15 @@ public class RenameExecutorAndJournalTests
             Extension = System.IO.Path.GetExtension(fullPath),
             IsSelected = true,
         };
+
+    private sealed class CancelAfterFirstRename(CancellationTokenSource cancellation) : IProgress<RenameProgress>
+    {
+        public void Report(RenameProgress progress)
+        {
+            if (progress.Processed == 1)
+                cancellation.Cancel();
+        }
+    }
 
     private sealed class TempDir : IDisposable
     {
