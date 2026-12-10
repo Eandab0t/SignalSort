@@ -148,8 +148,8 @@ public class RenameJournal
         undoneBatch = null;
         var doc = Load();
 
-        var batch = doc.Batches.LastOrDefault(b => b.Entries.Any(e => e.Succeeded));
-        if (batch == null)
+        var batch = LatestRenameBatch(doc);
+        if (batch == null || !batch.Entries.Any(CanRestore))
             return UndoResult.NotFound();
 
         undoneBatch = batch;
@@ -158,7 +158,7 @@ public class RenameJournal
         // Reverse in reverse order of execution.
         foreach (var entry in batch.Entries.AsEnumerable().Reverse())
         {
-            if (!entry.Succeeded)
+            if (!CanRestore(entry))
                 continue;
 
             try
@@ -196,12 +196,24 @@ public class RenameJournal
                     Directory.Move(entry.NewPath, entry.OriginalPath);
                 else
                     File.Move(entry.NewPath, entry.OriginalPath);
-                result.Restored++;
             }
             catch (Exception ex)
             {
                 result.Skipped++;
                 result.Notes.Add($"Failed: {Path.GetFileName(entry.NewPath)} - {ex.Message}");
+                continue;
+            }
+
+            entry.Restored = true;
+            result.Restored++;
+            try
+            {
+                Save(doc);
+            }
+            catch (Exception ex)
+            {
+                result.Notes.Add($"Restored {Path.GetFileName(entry.OriginalPath)}, but could not save undo progress: {ex.Message}");
+                break;
             }
         }
 
@@ -238,14 +250,14 @@ public class RenameJournal
     }
 
     /// <summary>
-    /// True when at least one batch contains successful renames that can be
-    /// reversed - including partially failed or interrupted batches.
+    /// True when the latest rename batch has entries left to restore.
     /// </summary>
-    public bool CanUndo()
-    {
-        var doc = Load();
-        return doc.Batches.Any(b => b.Entries.Any(e => e.Succeeded));
-    }
+    public bool CanUndo() => LatestRenameBatch(Load())?.Entries.Any(CanRestore) == true;
+
+    private static JournalBatch? LatestRenameBatch(JournalDocument doc)
+        => doc.Batches.LastOrDefault(batch => batch.Entries.Any(entry => entry.Succeeded));
+
+    private static bool CanRestore(JournalEntry entry) => entry.Succeeded && !entry.Restored;
 
     /// <summary>
     /// Most recent batches, newest first, for the history view.
@@ -322,7 +334,7 @@ public class UndoResult
     public int Skipped { get; set; }
     public List<string> Notes { get; set; } = new();
 
-    public bool IsSuccess => Restored > 0 && Skipped == 0;
+    public bool IsSuccess => Restored > 0 && Skipped == 0 && Notes.Count == 0;
 
     public static UndoResult NotFound() => new()
     {
