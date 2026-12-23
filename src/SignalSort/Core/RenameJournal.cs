@@ -148,7 +148,7 @@ public class RenameJournal
         undoneBatch = null;
         var doc = Load();
 
-        var batch = doc.Batches.LastOrDefault(b => b.Entries.Any(e => e.Succeeded));
+        var batch = doc.Batches.LastOrDefault(b => b.Entries.Any(e => e.Succeeded && !e.Restored));
         if (batch == null)
             return UndoResult.NotFound();
 
@@ -158,7 +158,7 @@ public class RenameJournal
         // Reverse in reverse order of execution.
         foreach (var entry in batch.Entries.AsEnumerable().Reverse())
         {
-            if (!entry.Succeeded)
+            if (!entry.Succeeded || entry.Restored)
                 continue;
 
             try
@@ -196,6 +196,7 @@ public class RenameJournal
                     Directory.Move(entry.NewPath, entry.OriginalPath);
                 else
                     File.Move(entry.NewPath, entry.OriginalPath);
+                entry.Restored = true;
                 result.Restored++;
             }
             catch (Exception ex)
@@ -204,6 +205,12 @@ public class RenameJournal
                 result.Notes.Add($"Failed: {Path.GetFileName(entry.NewPath)} - {ex.Message}");
             }
         }
+
+        // Persist which entries were reversed. An entry that was restored is never
+        // targeted again, so the next undo moves on to the batch before it (or retries
+        // only the entries that were skipped this time).
+        if (result.Restored > 0)
+            Save(doc);
 
         return result;
     }
@@ -244,7 +251,7 @@ public class RenameJournal
     public bool CanUndo()
     {
         var doc = Load();
-        return doc.Batches.Any(b => b.Entries.Any(e => e.Succeeded));
+        return doc.Batches.Any(b => b.Entries.Any(e => e.Succeeded && !e.Restored));
     }
 
     /// <summary>
