@@ -184,6 +184,72 @@ public class RenameExecutorAndJournalTests
     }
 
     [Fact]
+    public async Task Undo_SecondCallTargetsThePreviousBatch()
+    {
+        using var root = new TempDir();
+        var a = root.File("a.txt", "alpha");
+        var b = root.File("b.txt", "beta");
+        var journal = new RenameJournal(System.IO.Path.Combine(root.FolderPath, "journal.json"));
+        var executor = new RenameExecutor(journal);
+
+        var firstPlan = new RenamePlanner().Plan(new[] { Item(a.FullName, "apple.txt") });
+        await executor.ExecuteAsync(firstPlan, root.FolderPath, null, CancellationToken.None);
+        var secondPlan = new RenamePlanner().Plan(new[] { Item(b.FullName, "banana.txt") });
+        await executor.ExecuteAsync(secondPlan, root.FolderPath, null, CancellationToken.None);
+
+        var firstUndo = journal.UndoLast(out var undoneSecond);
+        Assert.True(firstUndo.IsSuccess);
+        Assert.NotNull(undoneSecond);
+        Assert.True(File.Exists(b.FullName));
+        Assert.True(File.Exists(root["apple.txt"]));
+        Assert.True(journal.CanUndo(), "the earlier batch must still be undoable");
+
+        var secondUndo = journal.UndoLast(out var undoneFirst);
+        Assert.True(secondUndo.IsSuccess);
+        Assert.NotEqual(undoneSecond!.Id, undoneFirst!.Id);
+        Assert.True(File.Exists(a.FullName));
+        Assert.False(journal.CanUndo(), "both batches are restored");
+
+        var none = journal.UndoLast(out var noBatch);
+        Assert.Null(noBatch);
+        Assert.False(none.IsSuccess);
+    }
+
+    [Fact]
+    public async Task Undo_PartialBatchStaysOpenForRetry()
+    {
+        using var root = new TempDir();
+        var a = root.File("a.txt", "alpha");
+        var b = root.File("b.txt", "beta");
+        var journal = new RenameJournal(System.IO.Path.Combine(root.FolderPath, "journal.json"));
+        var executor = new RenameExecutor(journal);
+        var plan = new RenamePlanner().Plan(new[]
+        {
+            Item(a.FullName, "apple.txt"),
+            Item(b.FullName, "banana.txt")
+        });
+        await executor.ExecuteAsync(plan, root.FolderPath, null, CancellationToken.None);
+
+        // Occupy one original location so that entry is skipped.
+        root.File("a.txt", "new file");
+
+        var partial = journal.UndoLast(out _);
+        Assert.False(partial.IsSuccess);
+        Assert.Equal(1, partial.Restored);
+        Assert.Equal(1, partial.Skipped);
+        Assert.True(File.Exists(b.FullName));
+        Assert.True(journal.CanUndo(), "the skipped entry can be retried");
+
+        // Free the blocked spot: the retry restores the remaining entry.
+        File.Delete(a.FullName);
+        var retry = journal.UndoLast(out _);
+        Assert.Equal(1, retry.Restored);
+        Assert.Equal(1, retry.Skipped);
+        Assert.True(File.Exists(a.FullName));
+        Assert.False(journal.CanUndo());
+    }
+
+    [Fact]
     public void Journal_UndoLast_WhenNone()
     {
         using var root = new TempDir();

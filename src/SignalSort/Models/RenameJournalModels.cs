@@ -25,6 +25,9 @@ public class JournalEntry
 
     /// <summary>Set during undo when an entry could not be reversed.</summary>
     public string? UndoNote { get; set; }
+
+    /// <summary>True once this rename has been reversed back to its original path.</summary>
+    public bool Restored { get; set; }
 }
 
 /// <summary>
