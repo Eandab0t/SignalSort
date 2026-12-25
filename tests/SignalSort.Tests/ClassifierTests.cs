@@ -102,6 +102,22 @@ public class ClassifierTests
         Assert.Equal(ClassificationConfidence.Strong, conf);
     }
 
+    [Theory]
+    [InlineData(9, "SoundEffect")]   // < 10s
+    [InlineData(10, "Stinger")]      // exactly 10s: boundary belongs to Stinger
+    [InlineData(45, "Stinger")]      // exactly 45s: boundary still Stinger
+    [InlineData(46, "Song")]         // > 45s
+    public void Classify_Audio_DurationBoundaries_StereoNonLowBitrate(int seconds, string expectedPurpose)
+    {
+        // Stereo 44100 Hz 16-bit: not mono, not low bitrate, so duration alone decides.
+        using var root = new TempDir();
+        var wav = root.File($"clip_{seconds}s.wav", MakeWav(44100, 2, 16, 44100 * seconds));
+        var signals = new List<ClassificationSignal>();
+        var (_, purpose, conf, _, _) = Classifier.Classify(wav, signals);
+        Assert.Equal(expectedPurpose, purpose);
+        Assert.Equal(ClassificationConfidence.Strong, conf);
+    }
+
     [Fact]
     public void Classify_Video_LowRes_IsScreenRec()
     {
